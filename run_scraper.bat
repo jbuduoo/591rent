@@ -16,6 +16,15 @@ if not exist .venv\Scripts\python.exe (
     exit /b 1
 )
 
+.venv\Scripts\python.exe -c "import gspread, playwright, pandas, openpyxl" > nul 2>&1
+if %errorlevel% neq 0 (
+    echo [!] ERROR: Required Python packages are not installed yet.
+    echo Please run "install.bat" first, then run this file again.
+    echo.
+    pause
+    exit /b 1
+)
+
 echo Sequence:
 echo   Step 1 / 4  Fetching Rent URLs (1_rent.py)
 echo   Step 2 / 4  Extracting Rent Details (2_rent.py)

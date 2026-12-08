@@ -1,66 +1,140 @@
+import argparse
+import os
 import subprocess
 import sys
-import os
+import time
+from pathlib import Path
 
-# Force UTF-8 encoding for Windows console
-if sys.platform == "win32":
-    sys.stdout.reconfigure(encoding='utf-8')
+
+ROOT_DIR = Path(__file__).resolve().parent
+SCRIPTS = [
+    ("1_rent.py", "Step 1/4: 591 Rent URL Collection"),
+    ("2_rent.py", "Step 2/4: 591 Rent Details Extraction"),
+    ("3_sale.py", "Step 3/4: 591 Sale URL Collection"),
+    ("4_sale.py", "Step 4/4: 591 Sale Details Extraction"),
+]
+
+
+def configure_console():
+    if sys.platform == "win32":
+        try:
+            sys.stdout.reconfigure(encoding="utf-8")
+            sys.stderr.reconfigure(encoding="utf-8")
+        except AttributeError:
+            pass
+
+
+def should_pause(args):
+    if args.no_pause:
+        return False
+    if os.getenv("GITHUB_ACTIONS") or os.getenv("SCHEDULED_RUN"):
+        return False
+    return sys.stdin.isatty()
+
+
+def pause_if_needed(args, message="\nPress Enter to close..."):
+    if should_pause(args):
+        input(message)
+
+
+def print_section(title):
+    print(f"\n{'=' * 52}")
+    print(f"  {title}")
+    print(f"{'=' * 52}\n")
+
 
 def run_script(script_name, description):
-    print(f"\n{'='*52}")
-    print(f"  >>> {description}")
-    print(f"{'='*52}\n")
-    
-    # Ensure subprocesses also use UTF-8 where possible
+    print_section(f">>> {description}")
+
     env = os.environ.copy()
     env["PYTHONIOENCODING"] = "utf-8"
-    
-    result = subprocess.run([sys.executable, script_name], check=False, env=env)
-    
-    if result.returncode == 0:
-        print(f"\n  [OK] {description} - Done!")
-    else:
-        print(f"\n  [ERROR] {description} - Failed (Exit Code: {result.returncode}).")
-        # Only wait for input if NOT running in GitHub Actions
-        if not os.getenv("GITHUB_ACTIONS"):
-            input("\n  請按 Enter 鍵結束，並將畫面截圖給技術人員...")
-        sys.exit(1)
+    env["PYTHONUTF8"] = "1"
 
-if __name__ == "__main__":
-    # Ensure the working directory is set to the script's location
-    os.chdir(os.path.dirname(os.path.abspath(__file__)))
+    result = subprocess.run(
+        [sys.executable, str(ROOT_DIR / script_name)],
+        check=False,
+        cwd=str(ROOT_DIR),
+        env=env,
+    )
+
+    if result.returncode == 0:
+        print(f"\n  [OK] {description} - Done.")
+        return
+
+    print(f"\n  [ERROR] {description} - Failed. Exit code: {result.returncode}")
+    raise SystemExit(result.returncode)
+
+
+def verify_sheets_auth(attempts=6, delay_seconds=600):
+    from sheets_helper import SheetsHelper
+
+    print_section("[*] Testing Google Sheets authentication")
+
+    for attempt in range(1, attempts + 1):
+        if attempt > 1:
+            print(f"  [*] Retry {attempt}/{attempts} after waiting for network...")
+
+        sheets = SheetsHelper()
+        if sheets.authenticated:
+            print("  [OK] Google Sheets authentication succeeded.")
+            return
+
+        if attempt < attempts:
+            print(f"  [!] Google Sheets authentication failed. Waiting {delay_seconds} seconds...")
+            time.sleep(delay_seconds)
+
+    print("  [ERROR] Google Sheets authentication failed.")
+    print("  Check credentials.json, Google access, and whether the network is ready.")
+    raise SystemExit(1)
+
+
+def parse_args():
+    parser = argparse.ArgumentParser(description="Run the 591 scraper pipeline.")
+    parser.add_argument(
+        "--no-pause",
+        action="store_true",
+        help="Do not wait for Enter after completion or failure.",
+    )
+    parser.add_argument(
+        "--check",
+        action="store_true",
+        help="Only test startup and Google Sheets authentication; do not scrape.",
+    )
+    return parser.parse_args()
+
+
+def main():
+    configure_console()
+    args = parse_args()
+    os.chdir(ROOT_DIR)
 
     try:
-        from sheets_helper import SheetsHelper
-        print(f"\n{'='*52}")
-        print("  [*] 正在測試 Google Sheets 連線 (Testing Sheets Auth)...")
-        sheets = SheetsHelper()
-        if not sheets.authenticated:
-            print("  [!] 錯誤：Google Sheets 認證失敗！")
-            print("  [!] 請確認 GitHub Secrets 中的 GCP_CREDENTIALS 是否正確設定。")
-            sys.exit(1)
-        print("  [+] Google Sheets 連線成功！")
+        verify_sheets_auth()
 
-        # Step 1-2: 591 Rent
-        run_script("1_rent.py", "Step 1/4: 591 Rent URL Collection")
-        run_script("2_rent.py", "Step 2/4: 591 Rent Details Extraction")
-        
-        # Step 3-4: 591 Sale
-        run_script("3_sale.py", "Step 3/4: 591 Sale URL Collection")
-        run_script("4_sale.py", "Step 4/4: 591 Sale Details Extraction")
+        if args.check:
+            print("\n  [OK] Startup check completed. Scraper steps were not run.")
+            return 0
 
-        print(f"\n{'='*52}")
-        print("  [Finished] All tasks completed!")
+        for script_name, description in SCRIPTS:
+            run_script(script_name, description)
+
+        print_section("[Finished] All tasks completed")
         print("  Data synced to Google Sheets:")
         print("    - Worksheet: Rent")
         print("    - Worksheet: Sale")
-        print(f"{'='*52}\n")
-    
-    except KeyboardInterrupt:
-        print("\n\n  ⚠️  使用者手動中斷執行。")
-    except Exception as e:
-        print(f"\n  💥 發生非預期錯誤：{e}")
+        return 0
 
-    # Only wait for input if NOT running in GitHub Actions
-    if not os.getenv("GITHUB_ACTIONS"):
-        input("\n  按 Enter 鍵關閉視窗...")
+    except KeyboardInterrupt:
+        print("\n\n  [CANCELLED] Run interrupted by user.")
+        return 130
+    except SystemExit as exc:
+        return int(exc.code or 0)
+    except Exception as exc:
+        print(f"\n  [ERROR] Unexpected failure: {exc}")
+        return 1
+    finally:
+        pause_if_needed(args)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

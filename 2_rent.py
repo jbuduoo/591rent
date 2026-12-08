@@ -150,7 +150,11 @@ async def extract_details():
             
             try:
                 print(f"[*] [{index}/{total}] Processing: {url}")
-                await page.goto(url, wait_until="domcontentloaded", timeout=40000)
+                await page.goto(url, wait_until="commit", timeout=40000)
+                try:
+                    await page.wait_for_selector("h1, .price strong, .house-price", timeout=15000)
+                except:
+                    pass
                 
                 for _ in range(5):
                     if shared_data["api_phone"] != "無": break

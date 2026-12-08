@@ -13,10 +13,11 @@ if sys.platform == "win32":
 # Note: Root path /? is required for Sale list on desktop version
 TARGET_URL = "https://sale.591.com.tw/?regionid=3&section=38,37&shType=host"
 CSV_FILE = "pending_sale_urls.csv"
-PAGE_LOG = "3_sale_page_log.txt"
+PAGE_LOG = os.path.join("logs", "3_sale_page_log.txt")
 
 async def fetch_sale_urls(pages=8): # Set a larger range, rely on auto-stop to finish
     # 1. Initialize files
+    os.makedirs(os.path.dirname(PAGE_LOG), exist_ok=True)
     print(f"[*] Clearing {CSV_FILE} and creating {PAGE_LOG}...")
     with open(CSV_FILE, "w", encoding="utf-8-sig") as f:
         f.write("url\n")

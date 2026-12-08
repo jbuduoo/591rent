@@ -20,6 +20,17 @@ TARGET_URLS = [
 ]
 CSV_FILE = "pending_urls.csv"
 
+RENT_DETAIL_RE = re.compile(r"https?://rent\.591\.com\.tw/(\d+)(?:[/?#].*)?$")
+
+
+def normalize_rent_url(url):
+    if not url:
+        return None
+    match = RENT_DETAIL_RE.match(url)
+    if not match:
+        return None
+    return f"https://rent.591.com.tw/{match.group(1)}"
+
 async def fetch_urls(pages=10):
     # 1. Initialization: Clear CSV and write header (use utf-8-sig for Excel compatibility)
     print(f"[*] Clearing {CSV_FILE} and preparing new task...")
@@ -45,8 +56,12 @@ async def fetch_urls(pages=10):
                 
                 try:
                     print(f"[#] [{p_idx + 1}/{pages}] Fetching: {current_page_url}", flush=True)
-                    await page.goto(current_page_url, wait_until="networkidle", timeout=60000)
-                    await asyncio.sleep(5)
+                    await page.goto(current_page_url, wait_until="commit", timeout=60000)
+                    try:
+                        await page.wait_for_selector("a[href*='rent.591.com.tw/']", timeout=15000)
+                    except:
+                        pass
+                    await asyncio.sleep(3)
                     
                     # Scroll to ensure content loads (improved)
                     for _ in range(3):
@@ -55,29 +70,27 @@ async def fetch_urls(pages=10):
                     await page.evaluate("window.scrollTo(0, document.body.scrollHeight)")
                     await asyncio.sleep(3)
 
-                    links = await page.locator("a.link").all()
+                    links = await page.locator("a[href]").all()
                     page_found_count = 0
                     
                     for link in links:
                         url = await link.get_attribute("href")
-                        if url and "rent.591.com.tw/" in url:
-                            match = re.search(r'/(\d+)', url)
-                            if match:
-                                case_id = match.group(1)
-                                full_url = f"https://rent.591.com.tw/{case_id}"
-                                
-                                # If it's a newly discovered URL
-                                if full_url not in all_found_set:
-                                    all_found_set.add(full_url)
-                                    page_found_count += 1
-                                    
-                                    # --- Log and write each link as it is found ---
-                                    print(f"  [+] Found new link [{page_found_count}]: {full_url}", flush=True)
-                                    try:
-                                        with open(CSV_FILE, "a", encoding="utf-8-sig") as f:
-                                            f.write(f"{full_url}\n")
-                                    except PermissionError:
-                                        print(f"  [!] Warning: Cannot write to file, please close Excel if it is open!")
+                        full_url = normalize_rent_url(url)
+                        if not full_url:
+                            continue
+
+                        # If it's a newly discovered URL
+                        if full_url not in all_found_set:
+                            all_found_set.add(full_url)
+                            page_found_count += 1
+
+                            # --- Log and write each link as it is found ---
+                            print(f"  [+] Found new link [{page_found_count}]: {full_url}", flush=True)
+                            try:
+                                with open(CSV_FILE, "a", encoding="utf-8-sig") as f:
+                                    f.write(f"{full_url}\n")
+                            except PermissionError:
+                                print(f"  [!] Warning: Cannot write to file, please close Excel if it is open!")
                     
                     print(f"[+] Page {p_idx + 1} completed, added {page_found_count} links.")
                     
